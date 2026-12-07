@@ -441,6 +441,130 @@ test(module, 'HEAD ok', function(t) {
     }).end();
 });
 
+test(module, 'HEAD automatically served by GET route', function(t) {
+    var payload = { hello: 'head', pad: 'y'.repeat(64) };
+
+    SERVER.get('/head-fallback/:id', function tester(req, res, next) {
+        if (req.method === 'HEAD') {
+            t.equal(req.route.method, 'GET');
+            t.equal(req.params.id, 'bar');
+        }
+        res.send(payload);
+        next();
+    });
+
+    function request(method, path, cb) {
+        http.request(
+            {
+                hostname: '127.0.0.1',
+                port: PORT,
+                path: path,
+                method: method,
+                agent: false
+            },
+            function(res) {
+                var chunks = [];
+                res.on('data', function(chunk) {
+                    chunks.push(chunk);
+                });
+                res.on('end', function() {
+                    cb(res, Buffer.concat(chunks));
+                });
+            }
+        ).end();
+    }
+
+    request('GET', '/head-fallback/bar', function(getRes, getBody) {
+        request('HEAD', '/head-fallback/bar', function(headRes, headBody) {
+            t.equal(headRes.statusCode, 200);
+            t.equal(
+                headRes.headers['content-type'],
+                getRes.headers['content-type']
+            );
+            t.equal(
+                headRes.headers['content-length'],
+                getRes.headers['content-length']
+            );
+            t.equal(Number(headRes.headers['content-length']), getBody.length);
+            t.equal(headBody.length, 0);
+            t.end();
+        });
+    });
+});
+
+test(module, 'HEAD on unknown path stays 404', function(t) {
+    var opts = {
+        hostname: '127.0.0.1',
+        port: PORT,
+        path: '/head-fallback/missing',
+        method: 'HEAD',
+        agent: false
+    };
+    http.request(opts, function(res) {
+        t.equal(res.statusCode, 404);
+        res.on('data', function() {
+            t.fail('Data was sent on HEAD');
+        });
+        res.on('end', function() {
+            t.end();
+        });
+    }).end();
+});
+
+test(module, 'explicit HEAD route wins over GET fallback', function(t) {
+    SERVER.head('/head-explicit', function tester(req, res, next) {
+        res.header('X-Explicit-Head', 'yes');
+        res.send('head only');
+        next();
+    });
+    SERVER.get('/head-explicit', function tester(req, res, next) {
+        t.fail('GET handler must not run for an explicit HEAD route');
+        next();
+    });
+
+    var opts = {
+        hostname: '127.0.0.1',
+        port: PORT,
+        path: '/head-explicit',
+        method: 'HEAD',
+        agent: false
+    };
+    http.request(opts, function(res) {
+        t.equal(res.statusCode, 200);
+        t.equal(res.headers['x-explicit-head'], 'yes');
+        res.on('data', function() {
+            t.fail('Data was sent on HEAD');
+        });
+        res.on('end', function() {
+            t.end();
+        });
+    }).end();
+});
+
+test(module, 'Allow header includes HEAD for GET routes', function(t) {
+    SERVER.get('/head-allow', function tester(req, res, next) {
+        res.send(200);
+        next();
+    });
+
+    var opts = {
+        hostname: '127.0.0.1',
+        port: PORT,
+        path: '/head-allow',
+        method: 'POST',
+        agent: false
+    };
+    http.request(opts, function(res) {
+        t.equal(res.statusCode, 405);
+        t.ok(res.headers.allow.split(', ').indexOf('HEAD') !== -1);
+        t.ok(res.headers.allow.split(', ').indexOf('GET') !== -1);
+        res.resume();
+        res.on('end', function() {
+            t.end();
+        });
+    }).end();
+});
+
 test(module, 'DELETE ok', function(t) {
     SERVER.del('/foo/:id', function tester(req, res, next) {
         t.ok(req.params);
@@ -673,7 +797,10 @@ test(
             t.end();
         });
 
-        CLIENT.head('/', function(err, _, res) {
+        // HEAD now falls through to the registered GET route, so use a
+        // method that still triggers MethodNotAllowed to exercise the same
+        // internal-error handling path.
+        CLIENT.post('/', function(err, _, res) {
             t.ok(err);
             t.equal(res.statusCode, 405);
             t.end();
@@ -852,7 +979,9 @@ test(module, 'gh-329 wrong values in res.methods', function(t) {
 
     SERVER.once('MethodNotAllowed', function(req, res, cb) {
         t.ok(res.methods);
-        t.deepEqual(res.methods, ['DELETE', 'GET', 'PUT']);
+        // HEAD is implicitly served by the GET routes, so it shows up as an
+        // allowed method alongside GET.
+        t.deepEqual(res.methods, ['DELETE', 'GET', 'HEAD', 'PUT']);
         res.send(405);
     });
 

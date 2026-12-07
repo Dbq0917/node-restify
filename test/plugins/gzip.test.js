@@ -162,4 +162,67 @@ describe('gzip parser', function() {
             done();
         });
     });
+
+    var headGzipTestName =
+        'HEAD reports the gzipped content length without a body';
+    it(headGzipTestName, function(done) {
+        var http = require('http');
+        var zlib = require('zlib');
+
+        SERVER.use(restify.plugins.gzipResponse());
+
+        var payload = {
+            hello: 'world',
+            pad: new Array(500).join('x')
+        };
+
+        SERVER.get('/gzip-head/:id', function(req, res, next) {
+            res.send(payload);
+            next();
+        });
+
+        function request(method, cb) {
+            var req = http.request(
+                {
+                    hostname: '127.0.0.1',
+                    port: PORT,
+                    path: '/gzip-head/foo',
+                    method: method,
+                    headers: {
+                        'Accept-Encoding': 'gzip'
+                    }
+                },
+                function(res) {
+                    var chunks = [];
+                    res.on('data', function(chunk) {
+                        chunks.push(chunk);
+                    });
+                    res.on('end', function() {
+                        cb(res, Buffer.concat(chunks));
+                    });
+                }
+            );
+            req.end();
+        }
+
+        request('GET', function(getRes, getBody) {
+            assert.equal(getRes.headers['content-encoding'], 'gzip');
+            var gzippedLength = zlib.gzipSync(
+                Buffer.from(JSON.stringify(payload))
+            ).length;
+            assert.equal(getBody.length, gzippedLength);
+
+            request('HEAD', function(headRes, headBody) {
+                assert.equal(headRes.statusCode, 200);
+                assert.equal(headRes.headers['content-encoding'], 'gzip');
+                assert.equal(
+                    Number(headRes.headers['content-length']),
+                    gzippedLength
+                );
+                assert.notOk(headRes.headers['transfer-encoding']);
+                assert.equal(headBody.length, 0);
+                done();
+            });
+        });
+    });
 });

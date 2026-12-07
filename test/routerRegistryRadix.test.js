@@ -75,6 +75,46 @@ test(module, 'lookups a route', function(t) {
     t.done();
 });
 
+test(module, 'HEAD falls back to the GET route', function(t) {
+    var registry = new RouterRegistryRadix();
+    var route = getTestRoute({ method: 'GET', path: '/a/:b' });
+    registry.add(route);
+
+    var result = registry.lookup('HEAD', '/a/b');
+
+    t.ok(result);
+    t.equal(result.route, route);
+    t.deepEqual(result.params, { b: 'b' });
+
+    t.done();
+});
+
+test(module, 'explicit HEAD route is not overridden by GET fallback', function(
+    t
+) {
+    var registry = new RouterRegistryRadix();
+    var getRoute = getTestRoute({ method: 'GET', path: '/a' });
+    var headRoute = getTestRoute({ method: 'HEAD', path: '/a' });
+    registry.add(getRoute);
+    registry.add(headRoute);
+
+    var result = registry.lookup('HEAD', '/a');
+
+    t.ok(result);
+    t.equal(result.route, headRoute);
+
+    t.done();
+});
+
+test(module, 'HEAD on an unknown path is not found', function(t) {
+    var registry = new RouterRegistryRadix();
+    registry.add(getTestRoute({ method: 'GET', path: '/a' }));
+
+    t.equal(registry.lookup('HEAD', '/does-not-exist'), undefined);
+
+    t.done();
+});
+
 test(module, 'get registered routes', function(t) {
     var registry = new RouterRegistryRadix();
     registry.add(getTestRoute({ method: 'GET', path: '/' }));
